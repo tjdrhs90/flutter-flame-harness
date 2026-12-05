@@ -80,7 +80,11 @@ if [ -f "$GEN" ]; then
 fi
 # No author identity / personal contact leaked into committed skills, docs, or templates
 # (legit plugin authorship in LICENSE + .claude-plugin/plugin.json is allowed).
-LEAK=$(git -C "$ROOT" grep -nE 'gonigon|Seonggon|tjdrhs90@gmail|8DHJJJ66LY|339MZ7CUZ5|f9a69502-1e93' 2>/dev/null | grep -vE '^LICENSE:|^\.claude-plugin/plugin\.json:|^scripts/validate\.sh:' || true)
+# Extra private identifiers (team/key ids) live in an untracked local file so they are never published.
+LEAK_PATTERN='gonigon|Seonggon|tjdrhs90@gmail'
+LOCAL_PATTERNS="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/info/leak-patterns"
+[ -f "$LOCAL_PATTERNS" ] && LEAK_PATTERN="$LEAK_PATTERN|$(grep -v '^$' "$LOCAL_PATTERNS" | paste -sd'|' -)"
+LEAK=$(git -C "$ROOT" grep -nE "$LEAK_PATTERN" 2>/dev/null | grep -vE '^LICENSE:|^\.claude-plugin/plugin\.json:|^scripts/validate\.sh:' || true)
 [ -z "$LEAK" ] || err "personal identity/credential leaked into tracked files: $LEAK"
 
 EVA="$ROOT/skills/flame-harness-evaluator/SKILL.md"

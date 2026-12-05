@@ -116,10 +116,13 @@ perform the final submission actions that cannot be automated.
 already hit; see `docs/game-gotchas.md` → Store rejections):
 - **Age rating declarations complete — especially `advertising` = Yes.** Apple added
   `userGeneratedContent`, `messagingAndChat`, `ageAssurance`, `gunsOrOtherWeapons`, `advertising`,
-  `healthOrWellnessTopics`, `parentalControls` in 2026. An app record that only answered the old
-  questionnaire is blocked before human review. **Any AdMob build (banners count) must answer
-  `advertising` = Yes**, or Apple's automated analysis bounces it. `ageRatingDeclarations` is
-  write-only over the API (`GET` → `403`) — verify in the Connect UI, there is no other way.
+  `healthOrWellnessTopics`, `parentalControls`, `socialMedia` in 2026. An app record that only
+  answered the old questionnaire is blocked before human review. **Any AdMob build (banners
+  count) must answer `advertising` = Yes**, or Apple's automated analysis bounces it, and
+  `socialMedia` must be answered (No for a typical game) or submission fails with
+  `409 … (/data/attributes/socialMedia)`. Verify over the API with
+  `GET /v1/appInfos/{appInfoId}/ageRatingDeclaration`; fix with
+  `PATCH /v1/ageRatingDeclarations/{id}` (same id as the appInfo).
 - **Android: check the *merged* manifest, not the one you wrote.** Dependencies merge their own
   permissions into the bundle and Play Console demands a declaration for them under **App content
   → Needs attention**. `FOREGROUND_SERVICE_*` in particular requires a form with a **mandatory

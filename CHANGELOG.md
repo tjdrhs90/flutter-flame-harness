@@ -3,6 +3,15 @@
 All notable changes to flutter-flame-harness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.24.1] — 2026-12-04
+
+### Fixed
+- Age rating guidance: `socialMedia` added to the 2026 questionnaire list (leaving it unset fails
+  submission with `409 … (/data/attributes/socialMedia)`), and the declaration is documented as
+  readable via `GET /v1/appInfos/{appInfoId}/ageRatingDeclaration` instead of "write-only".
+- `scripts/validate.sh` no longer embeds private account identifiers; extra patterns are read
+  from the untracked `.git/info/leak-patterns`.
+
 ## [0.24.0] — 2026-11-16
 
 ### Added

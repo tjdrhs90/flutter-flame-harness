@@ -281,8 +281,10 @@ These caused real App Store / Play rejections and were fixed; prevent them up fr
   `409 STATE_ERROR.ENTITY_STATE_INVALID` naming a missing `ageRatingDeclarations` attribute.
   **Every AdMob game must set `advertising` = Yes** — banners count; otherwise the build is
   bounced by Apple's automated analysis ("indicates the app may include advertising but you did
-  not select Yes for the Advertising content descriptor"). Note `ageRatingDeclarations` is
-  **write-only over the API** (`GET` → `403`), so a portfolio audit means opening the Connect UI.
+  not select Yes for the Advertising content descriptor"). `socialMedia` must be answered as well
+  (No for a typical game) or submission fails with `409 … (/data/attributes/socialMedia)`. The
+  declaration is readable over the API at `GET /v1/appInfos/{appInfoId}/ageRatingDeclaration`
+  (the old per-version path returns `403`) and writable at `PATCH /v1/ageRatingDeclarations/{id}`.
 - **`POST /v1/appStoreVersionSubmissions` is deprecated** — returns
   `403 "Allowed operation is: DELETE"`. Submitting is now three calls:
   `POST /v1/reviewSubmissions` → `POST /v1/reviewSubmissionItems` (links the version) →
