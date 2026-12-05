@@ -3,6 +3,14 @@
 All notable changes to flutter-flame-harness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.24.2] — 2026-12-05
+
+### Fixed
+- AdMob consent template (Phase 7): ATT denial now forces non-personalized ads on every request
+  (`AdRequest(nonPersonalizedAds: …)`, Guideline 5.1.1(iv)); the UMP request has a 10 s timeout;
+  ATT waits 800 ms → resumed → 300 ms after the consent form closes (prevents a stuck transparent
+  window that blocks all touches); ads load only after `adsReady`; startup runs after the first frame.
+
 ## [0.24.1] — 2026-12-04
 
 ### Fixed

@@ -256,17 +256,21 @@ import 'package:app_tracking_transparency/app_tracking_transparency.dart';
 /// appears — the exact cause of the "NSUserTrackingUsageDescription present but
 /// the ATT alert never appears" 2.1 rejection on the latest iOS. So: wait until
 /// resumed, add a small settle delay, and only request when notDetermined.
-Future<void> requestATT() async {
-  if (!Platform.isIOS) return;
+/// Returns true when tracking is authorized (always true on Android).
+/// ATT 를 허용하지 않았으면 비개인화 광고만 요청한다(Guideline 5.1.1(iv)).
+Future<bool> requestATT() async {
+  if (!Platform.isIOS) return true;
   try {
     await _waitUntilResumed();
-    final status = await AppTrackingTransparency.trackingAuthorizationStatus;
+    var status = await AppTrackingTransparency.trackingAuthorizationStatus;
     if (status == TrackingStatus.notDetermined) {
       await Future<void>.delayed(const Duration(milliseconds: 400));
-      await AppTrackingTransparency.requestTrackingAuthorization();
+      status = await AppTrackingTransparency.requestTrackingAuthorization();
     }
+    return status == TrackingStatus.authorized;
   } catch (e) {
     debugPrint('ATT request failed: $e');
+    return false;
   }
 }
 
@@ -295,39 +299,70 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
+/// 모든 광고 요청은 이 값을 쓴다: AdRequest(nonPersonalizedAds: adsNonPersonalized)
+bool adsNonPersonalized = true;
+
+/// 광고 로드 전에 await 한다. false 면 요청하지 않는다(rewarded/interstitial/banner 헬퍼가 이 파일을 import).
+final adsReady = Completer<bool>();
+
 /// Loads and (if required) shows the UMP consent form.
-/// Returns only after the consent callback fires — ads must NOT be
-/// requested before this Future completes.
-Future<void> loadConsentForm() async {
-  final completer = Completer<void>();
+/// Returns true if a form was shown (caller then waits before ATT).
+/// Ads must NOT be requested before this Future completes.
+Future<bool> loadConsentForm() async {
+  final completer = Completer<bool>();
   final params = ConsentRequestParameters();
   ConsentInformation.instance.requestConsentInfoUpdate(
     params,
     () async {
-      if (await ConsentInformation.instance.isConsentFormAvailable()) {
-        await ConsentForm.loadAndShowConsentFormIfRequired((_) {});
+      var shown = false;
+      if (await ConsentInformation.instance.isConsentFormAvailable() &&
+          await ConsentInformation.instance.getConsentStatus() == ConsentStatus.required) {
+        final done = Completer<void>();
+        ConsentForm.loadAndShowConsentFormIfRequired((_) => done.complete());
+        await done.future;
+        shown = true;
       }
-      if (!completer.isCompleted) completer.complete();
+      if (!completer.isCompleted) completer.complete(shown);
     },
     (FormError error) {
       debugPrint('UMP consent error: ${error.message}');
-      if (!completer.isCompleted) completer.complete(); // non-fatal, continue
+      if (!completer.isCompleted) completer.complete(false); // non-fatal, continue
     },
   );
-  return completer.future;
+  // 네트워크가 안 되면 콜백이 오지 않을 수 있다. 10초 뒤에는 이전 세션 값으로 진행한다.
+  return completer.future.timeout(const Duration(seconds: 10), onTimeout: () => false);
+}
+
+/// UMP 닫힘 애니메이션이 끝나기 전에 ATT 를 띄우면 iOS 에서 투명 창이 남아
+/// 터치가 먹통이 된다. 800ms → resumed 대기 → 300ms.
+Future<void> settleAfterConsentForm() async {
+  await Future<void>.delayed(const Duration(milliseconds: 800));
+  for (var i = 0; i < 40; i++) {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) break;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 300));
 }
 ```
 
+`consent_helper.dart` 에는 `import 'package:flutter/widgets.dart';` 도 필요하다.
+
 > **Important:** ads must NOT be requested before `loadConsentForm()` completes.
 
-Use this startup order in `main()`:
+Put this in `lib/main.dart` and call it **after the first frame** (e.g. `WidgetsBinding.instance.addPostFrameCallback((_) => startAds())` after `runApp`, once any splash is gone). The UMP form needs a visible view; calling it before `runApp` can stall the launch.
 
 ```dart
-WidgetsFlutterBinding.ensureInitialized();
-await loadConsentForm();     // UMP 동의 폼. ATT 보다 먼저다
-await requestATT();          // iOS only — no-op on Android
-await MobileAds.instance.initialize();
-// preload ads / runApp after this point
+Future<void> startAds() async {
+  if (adsReady.isCompleted) return;
+  final shown = await loadConsentForm();      // UMP 동의 폼. ATT 보다 먼저다
+  if (shown) await settleAfterConsentForm();
+  final attOk = await requestATT();           // iOS only — Android 는 true
+  // ATT 거부 → 비개인화. EEA 사용자의 동의 선택은 SDK 가 TC 문자열로 반영한다.
+  adsNonPersonalized = !attOk;
+  final canRequest = await ConsentInformation.instance.canRequestAds();
+  if (canRequest) await MobileAds.instance.initialize();
+  adsReady.complete(canRequest);
+}
 ```
 
 > **순서를 뒤집지 말 것.** AdMob 콘솔에서 만드는 ATT 안내 메시지는 "다음
@@ -394,9 +429,10 @@ class RewardedAdHelper {
   RewardedAd? _ad;
 
   Future<void> load() async {
+    if (!await adsReady.future) return; // 동의 전·광고 불가면 로드하지 않는다
     await RewardedAd.load(
       adUnitId: adUnitId,
-      request: const AdRequest(),
+      request: AdRequest(nonPersonalizedAds: adsNonPersonalized),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) => _ad = ad,
         onAdFailedToLoad: (error) {
