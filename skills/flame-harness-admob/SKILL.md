@@ -354,14 +354,77 @@ Put this in `lib/main.dart` and call it **after the first frame** (e.g. `Widgets
 ```dart
 Future<void> startAds() async {
   if (adsReady.isCompleted) return;
-  final shown = await loadConsentForm();      // UMP 동의 폼. ATT 보다 먼저다
+  // ATT 를 이미 거부(denied·restricted)했으면 UMP 폼을 띄우지 않는다 —
+  // 추적을 거부한 사람에게 동의 폼을 또 보이면 Guideline 5.1.1(iv) 반려다.
+  final attDenied = await isAttDeniedOrRestricted();
+  final shown = attDenied ? false : await loadConsentForm(); // UMP 동의 폼. ATT 보다 먼저다
   if (shown) await settleAfterConsentForm();
-  final attOk = await requestATT();           // iOS only — Android 는 true
+  // UMP(GDPR) 폼에서 개인화를 거부했으면 ATT 를 묻지 않는다 — 같은 흐름에서
+  // 추적을 두 번 묻는 것도 5.1.1(iv) 다.
+  final attOk = (attDenied || await declinedTrackingInUmp())
+      ? !Platform.isIOS                       // iOS 면 비개인화, Android 는 영향 없음
+      : await requestATT();                   // iOS only — Android 는 true
   // ATT 거부 → 비개인화. EEA 사용자의 동의 선택은 SDK 가 TC 문자열로 반영한다.
   adsNonPersonalized = !attOk;
   final canRequest = await ConsentInformation.instance.canRequestAds();
   if (canRequest) await MobileAds.instance.initialize();
   adsReady.complete(canRequest);
+}
+
+Future<bool> isAttDeniedOrRestricted() async {
+  if (!Platform.isIOS) return false;
+  try {
+    final s = await AppTrackingTransparency.trackingAuthorizationStatus;
+    return s == TrackingStatus.denied || s == TrackingStatus.restricted;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// iOS: UMP 상태가 OBTAINED 인데 TC 문자열 `IABTCF_PurposeConsents` 의 목적 1(기기
+/// 저장·접근) 또는 목적 4(개인화 광고)가 '1' 이 아니면 true. 목적 n 은 문자열의
+/// n-1 번째 글자다. OBTAINED 인데 TC 를 끝내 못 읽어도 거부로 본다(손실은
+/// 비개인화 광고뿐). OBTAINED 가 아니면(GDPR 밖 등) false.
+/// Dart 의 shared_preferences 는 이 키를 못 읽으므로 아래 AppDelegate 채널을 쓴다.
+const _tcf = MethodChannel('consent/tcf');
+Future<bool> declinedTrackingInUmp() async {
+  if (!Platform.isIOS) return false;
+  try {
+    if (await ConsentInformation.instance.getConsentStatus() != ConsentStatus.obtained) {
+      return false;
+    }
+  } catch (_) {
+    return false;
+  }
+  for (var i = 0; i < 5; i++) {         // 폼이 닫힌 직후엔 키가 아직 비어 있을 수 있다
+    try {
+      final c = await _tcf.invokeMethod<String>('purposeConsents');
+      if (c != null && c.isNotEmpty) {
+        return c.length < 4 || c[0] != '1' || c[3] != '1';
+      }
+    } catch (_) {
+      return true;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+  }
+  return true;
+}
+```
+
+`main.dart` 에 `import 'dart:io';` · `import 'package:flutter/services.dart';` ·
+`import 'package:app_tracking_transparency/app_tracking_transparency.dart';` 가 필요하다.
+
+`ios/Runner/AppDelegate.swift` 에 TC 문자열을 돌려주는 채널을 등록한다
+(`GeneratedPluginRegistrant.register` 다음, Flutter 템플릿 버전에 맞는 registrar 로):
+
+```swift
+let channel = FlutterMethodChannel(name: "consent/tcf", binaryMessenger: registrar.messenger())
+channel.setMethodCallHandler { call, result in
+  if call.method == "purposeConsents" {
+    result(UserDefaults.standard.string(forKey: "IABTCF_PurposeConsents"))
+  } else {
+    result(FlutterMethodNotImplemented)
+  }
 }
 ```
 
@@ -382,8 +445,11 @@ policy violations; switch to real IDs in release:
 
 ```dart
 import 'dart:io';
+import 'package:flutter/foundation.dart' show kDebugMode;
 
-const bool _isDebug = bool.fromEnvironment('dart.vm.product') == false;
+// 테스트 ID 는 kDebugMode 로만 고른다. FORCE_TEST_ADS 같은 별도 플래그를 두지 않는다
+// (release 빌드에 테스트 ID 가 섞여 나가거나 실광고를 디버그에서 누르는 사고가 난다).
+const bool _isDebug = kDebugMode;
 
 class AdIds {
   // ── Rewarded: revive ────────────────────────────────────────────────────

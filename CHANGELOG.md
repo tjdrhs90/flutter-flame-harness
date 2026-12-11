@@ -3,6 +3,15 @@
 All notable changes to flutter-flame-harness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.24.3] — 2026-12-12
+
+### Fixed
+- AdMob consent template (Phase 7): if iOS ATT is already denied/restricted, the UMP form is not
+  shown; if the user declined personalization in the UMP (GDPR) form — TC string purpose 1 or 4
+  not consented, or unreadable while `OBTAINED` — ATT is not requested. Both avoid asking twice
+  for tracking in one flow (Guideline 5.1.1(iv)). Adds the `consent/tcf` AppDelegate channel.
+- Ad unit test/production switch uses `kDebugMode` only.
+
 ## [0.24.2] — 2026-12-05
 
 ### Fixed
