@@ -22,7 +22,7 @@ hooks/            stop-failure handler
 ```
 
 The harness is **prompt documents**, not application code — verify changes **structurally** (below),
-not with unit tests. See [`CLAUDE.md`](CLAUDE.md) for the development philosophy and
+not with unit tests. See [`AGENTS.md`](AGENTS.md) for the development philosophy and
 [`docs/harness-protocol.md`](docs/harness-protocol.md) for how the phases fit together.
 
 ## Before you open a PR
@@ -41,6 +41,7 @@ align the skills (it's the single source of truth — skills cite it, never rede
 ## Commit & PR rules
 
 - [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix(scope):`, `docs:`, `chore:`).
+- Commit messages in English only.
 - **Never add AI-authorship trailers** — no `Co-Authored-By`, no "Generated with…" line.
 - No credentials or personal info in the diff.
 - Keep PRs small and focused; open an issue first for larger changes.

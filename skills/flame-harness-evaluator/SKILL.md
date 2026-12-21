@@ -267,6 +267,11 @@ While the game is running:
 
 Any crash, blank screen, or console error is a Hard Gate failure (protocol §3 Hard Gates 7–8).
 
+If `flutter run` cannot build for the simulator (Flutter 3.41.x + Xcode 27), use the `xcodebuild …
+-sdk iphonesimulator` fallback in `flame-harness-build` → Toolchain note, then `xcrun simctl install`.
+In release mode, debug overlays, FPS counters, and log consoles must be off. Reviewers see the
+release build, so any debug UI they see counts as a FAIL.
+
 ---
 
 ## 6.2 Quality Scoring (`--strict` only)

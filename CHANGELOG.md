@@ -3,6 +3,32 @@
 All notable changes to flutter-flame-harness are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.24.4] — 2026-12-21
+
+### Added
+- Operational store lessons, written as general rules:
+  - Submit (Phase 10): reply in the App Store review thread before uploading a new build (the
+    reply box locks); Play `changesNotSentForReview` needs a manual "Send changes for review"; a
+    first Android launch goes through closed testing + Managed publishing so nothing goes public
+    without a human; `CFBundleLocalizations` check; choose the latest build of a marketing version;
+    keep a record of review promises and verify them in the next build; the first non-consumable IAP
+    goes to review with an app version; reproduce crash rejections with the submitted binary
+    (universal APK via bundletool / fresh Release simulator install, both ATT paths, iPad
+    compatibility mode).
+  - Build (Phase 8): build numbers start at 1 and go up by 1 (Android = Play max + 1, iOS the same
+    number); `NSPrivacyTracking` true with empty domains → Invalid Binary after submission; only
+    declare the `UIBackgroundModes` in use (2.5.4); Flutter 3.41.x + Xcode 27 simulator-build
+    workaround; optional CI release builds (Xcode Cloud "Release", Android `workflow_dispatch`).
+  - Generator (Phase 5c.10): set `CFBundleLocalizations` / `CFBundleDevelopmentRegion` (otherwise
+    the App Store shows "Languages: English" only).
+  - Evaluator (Phase 6): simulator-build fallback; no debug overlays or consoles in release.
+
+### Changed
+- `AGENTS.md` is now the canonical development guide so Codex and other agents read it too; `CLAUDE.md` is a symlink to it.
+- Commit messages in this repo are English only.
+
 ## [0.24.3] — 2026-12-12
 
 ### Fixed

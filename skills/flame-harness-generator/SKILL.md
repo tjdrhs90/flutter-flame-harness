@@ -684,6 +684,11 @@ Apply per `docs/game-gotchas.md` (Build/platform + Store rejections):
    (both build configs).
 3. **Export compliance.** Add `ITSAppUsesNonExemptEncryption = false` to `ios/Runner/Info.plist`
    (skips the per-upload export-compliance prompt).
+   **Binary languages.** Add a `CFBundleLocalizations` array to `Info.plist` listing every locale
+   the game ships (`default_language`, plus `en` when it differs). Set `CFBundleDevelopmentRegion`
+   to `default_language`. Flutter doesn't add these keys, and without them the App Store product
+   page shows "Languages: English" only, whatever the listing says. Add the `<locale>.lproj`
+   resources to the **Runner** target, not `RunnerTests`, or they are left out of the IPA.
 4. **Root back-button (Android).** Wrap the root/menu screen in `PopScope(canPop: false, ...)`: if an
    overlay is open, close it; otherwise show a Flutter `SnackBar` ("뒤로 한 번 더 누르면 종료" /
    "Press back again to exit", localized) and only exit on a second back within ~2 s. (In-game, back

@@ -145,8 +145,20 @@ already hit; see `docs/game-gotchas.md` → Store rejections):
   is a repeat localization rejection (the reviewer sees a foreign-language prompt). Verify:
   `for d in ios/Runner/*.lproj; do grep -q NSUserTrackingUsageDescription "$d/InfoPlist.strings" || echo "MISSING: $d"; done`
   (no output = OK). Wording must match the App Privacy / tracking declaration.
+- **Binary languages:** `ios/Runner/Info.plist` has `CFBundleLocalizations` listing every shipped
+  locale. If it's missing, the App Store shows "Languages: English" only. Verify:
+  `/usr/libexec/PlistBuddy -c 'Print :CFBundleLocalizations' ios/Runner/Info.plist`.
 - **No alpha** in the iOS icon or any screenshot.
-- **Build number** incremented (ASC rejects duplicates).
+- **Build number** incremented (ASC rejects duplicates). If one marketing version has several
+  builds, attach the one with the **highest build number / latest upload**. Picking the first
+  match can send an old binary to review.
+- **Review promises kept:** if App Review approved an earlier version because you promised to fix
+  something in the next submission, keep a written record. Before submitting, confirm the fix is in
+  **this build**: check the built `Info.plist` or the actual behaviour, not only the source. A broken
+  promise closes off that approval route later.
+- **First non-consumable IAP** can only go to review together with an app version. The API refuses
+  it (`FIRST_NON_CONSUMABLE_MUST_BE_SUBMITTED_ON_VERSION`), so add the IAP and the version to the
+  same submission in App Store Connect.
 - **Export compliance** set (`ITSAppUsesNonExemptEncryption=false`) so no per-upload prompt.
 - **iOS App Privacy (nutrition label):** in App Store Connect → App Privacy, declare data types
   accurately (this is **separate from** `PrivacyInfo.xcprivacy`, which is a bundled manifest — the
@@ -225,6 +237,24 @@ and read by reviewers; it is the only channel available. When fixing a rejection
 explanation in `ios/fastlane/metadata/review_information/notes.txt` and upload it **before**
 resubmitting. State facts about this build — "we will add it later" invites another rejection.
 
+**After a rejection, reply first.** Answer in App Store Connect's review thread (web UI) **before**
+uploading a new build, resubmitting, or editing metadata. Once a new build is uploaded or attached,
+the reply box locks, and the reviewer gets no answer.
+
+**Reproducing a crash rejection with the submitted binary.** Test the exact artifact, not a debug
+run:
+- Android: `bundletool build-apks --bundle=<submitted>.aab --output=app.apks --mode=universal`
+  (sign with a debug key), install it on an emulator, and read `adb logcat` from launch.
+- iOS: Release-configuration simulator build from the **same commit**. Delete the app first for a
+  fresh install, then walk UMP → ATT with **both Allow and Deny**. Leave it running for 40 s or more,
+  then check `~/Library/Logs/DiagnosticReports`.
+- Reviewers use the latest OS on physical devices, **including iPad**. An iPhone-only game still
+  runs there in compatibility mode. A landscape game should allow both landscape orientations.
+
+**Google Play after a rejection:** the Publishing API can no longer send changes for review. Edits
+commit with `changesNotSentForReview` and sit there. A human must press **Send changes for review**
+on Play Console → Publishing overview.
+
 **Metadata stays editable through `WAITING_FOR_REVIEW` and `IN_REVIEW`** and locks at
 `READY_FOR_SALE` (`PATCH` → `409`). A wrong release note is fixable until approval, then never.
 
@@ -263,6 +293,19 @@ submission.
 4. Once all questionnaires are complete, click **"Promote release → Production"**.
 5. Set the rollout percentage (100% recommended for a new app).
 6. Click **"Review release"** then **"Start rollout to production"**.
+
+**First production launch without auto-publishing (recommended).** On the very first publish, Play
+can't turn on Managed publishing, and internal testing isn't covered by it. Without it, a production
+release goes live the moment it's approved. To keep a human in control:
+1. Upload to **closed testing** (`alpha`). An app that has never been published only accepts
+   `status: draft` over the API. Choose testers and countries, then **Send for review** from the
+   Publishing overview.
+2. **Right after that, turn on Managed publishing** (Publishing overview). It can be enabled while
+   closed testing is still in review. Reopen the page to confirm it stayed on.
+3. Once approved, closed testing stops at "Ready to publish". A human presses **Publish** for
+   testers to get it.
+4. Send the same build to production for review only while Managed publishing is on. After
+   approval, a human presses **Publish**.
 
 **Data-collection profile** — the privacy questionnaires on both stores ask the same underlying
 question. For a typical offline Flame game with AdMob (and no login/analytics/PII), fill them with:

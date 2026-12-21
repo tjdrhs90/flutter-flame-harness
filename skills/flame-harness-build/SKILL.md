@@ -161,6 +161,22 @@ bumped, `Info.plist` ATT + `SKAdNetworkItems`, and `ITSAppUsesNonExemptEncryptio
 export-compliance prompt). **Bump the build number on every upload** — App Store Connect rejects a
 duplicate build number, so increment it (don't reuse `1`).
 
+**Build-number scheme.** A new game starts at `+1` in `pubspec.yaml` and goes up by 1 for the
+app's whole life — no date-style numbers (`YYYYMMDDNN`): Android `versionCode` can never go down,
+so a date number is forever. Android = **highest `versionCode` already on Play + 1** (ask Play, not
+the local file — a CI or manual upload may have moved it); iOS uses the same `+N`, so one number
+identifies the same code on both stores. Don't reset it when the marketing version changes.
+
+**Binary-level checks that only fail after upload:**
+- `PrivacyInfo.xcprivacy`: never `NSPrivacyTracking = true` with an empty
+  `NSPrivacyTrackingDomains`. The upload processes as valid, then the build turns **Invalid Binary**
+  after you submit (ITMS-91064), and the reason arrives only by email. For an AdMob game, leave
+  `NSPrivacyTracking` `false` (or omit both keys) and declare tracking per data type
+  (`NSPrivacyCollectedDataTypeTracking`) plus the App Privacy label.
+- `UIBackgroundModes`: declare only modes the game actually uses. A leftover `audio` mode in a game
+  that doesn't play sound in the background gets rejected under Guideline 2.5.4. Check the built
+  `Info.plist`, not only the source.
+
 **Re-run / resume safety (store uploads are NOT idempotent):** if this phase is re-entered after a
 partial or failed upload, **bump the build number again before re-uploading** — re-sending the same
 build number fails on ASC and can create a stuck/duplicate build on Play. Verify in App Store Connect /
@@ -191,6 +207,30 @@ fastlane internal                   # uploads AAB to the Play Store internal tra
 
 `fastlane internal` calls `upload_to_play_store` with `track: "internal"` and the relative AAB
 path `../build/app/outputs/bundle/release/app-release.aab` (defined in the generated Fastfile).
+
+### Toolchain note — Flutter 3.41.x + Xcode 27
+
+`flutter build ios --simulator` fails on Xcode 27 regardless of the deployment target (Flutter calls
+the new `lipo` the old way). Store builds (`flutter build ipa` / `fastlane beta`) still work, so
+this does not block a release. For a simulator build, use
+`xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build`.
+Keep CI on the same Flutter version as the local machine. A newer stable can require a newer
+Gradle than the project's wrapper and fail there.
+
+### Optional — release builds in CI instead of locally
+
+Optional. The fastlane lanes above remain the default. If local builds are a bottleneck:
+- **iOS — Xcode Cloud**: a manually triggered "Release" workflow (Archive → App Store Connect).
+  Xcode Cloud overwrites `CFBundleVersion` with its own counter, so set **App Store Connect → Xcode
+  Cloud → Settings → Next Build Number** above the highest build already uploaded. Raise it again
+  after any local upload. The first connection is made once in Xcode; the API cannot create it.
+  Flutter needs an `ios/ci_scripts/ci_post_clone.sh` that installs the pinned Flutter and runs
+  `flutter pub get` + `pod install`.
+- **Android — GitHub Actions**: a `workflow_dispatch`-only workflow that decodes the upload keystore
+  from repository secrets, sets `versionCode` = Play max + 1 at run time, and builds the AAB.
+  Give it a `track` input whose default builds only and keeps the AAB as an artifact.
+- A build-only run is safe to start. A run that uploads to TestFlight or a Play track counts as a
+  store upload, so start it only after the user says so.
 
 ### Build failure handling
 
