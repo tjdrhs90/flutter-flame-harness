@@ -190,12 +190,15 @@ if [ -f "$GEN" ]; then
   require_section "$GEN" "LICENSE.template\|LICENSE" "generated game LICENSE step"
 fi
 for t in build_audio.dart strip_bg.dart ci.yml save_repository.dart README.md LICENSE \
-         test_system.dart widget_test.dart integration_test.dart; do
+         test_system.dart widget_test.dart integration_test.dart save_repository_test.dart run_ledger.dart; do
   [ -f "$ROOT/templates/$t.template" ] || err "missing templates/$t.template"
 done
 [ -f "$ROOT/templates/gen_icon.dart.template" ] || err "missing templates/gen_icon.dart.template"
 grep -q "icon-fg.png" "$ROOT/templates/gen_icon.dart.template" || err "gen_icon template must emit icon-fg.png (Android adaptive foreground)"
 grep -q "icon-mono.png" "$ROOT/templates/gen_icon.dart.template" || err "gen_icon template must emit icon-mono.png (Android 13+ themed icon)"
+# Regression guards — each of these shipped wrong once.
+grep -q "_durableReadFailed" "$ROOT/templates/save_repository.dart.template" || err "save_repository template must not treat a failed read as an empty save"
+grep -q "flutter-version:" "$ROOT/templates/ci.yml.template" || err "ci template must pin the Flutter version"
 [ -f "$ROOT/templates/gitignore.template" ] || err "missing templates/gitignore.template"
 # Plugin repo runs its own validators in CI + contributor infra present
 [ -f "$ROOT/.github/workflows/validate.yml" ] || err "missing .github/workflows/validate.yml (plugin CI)"
@@ -209,16 +212,22 @@ if [ -f "$CON2" ]; then
   require_section "$CON2" "R9 Durable save\|R9.*[Dd]urable" "R9 durable save gate"
   require_section "$CON2" "R10 Accessibility\|R10.*[Aa]ccessib" "R10 accessibility gate"
   require_section "$CON2" "R11 Test depth\|R11.*[Tt]est" "R11 test-depth gate"
+  require_section "$CON2" "R12 Run integrity" "R12 run-integrity gate"
 fi
 EVA2="$ROOT/skills/flame-harness-evaluator/SKILL.md"
 if [ -f "$EVA2" ]; then
   require_section "$EVA2" "play_services_block_store\|SaveRepository" "evaluator R9 durable-save check"
   require_section "$EVA2" "disableAnimations" "evaluator R10 reduce-motion check"
   require_section "$EVA2" "integration_test\|testWidgets" "evaluator R11 test-depth check"
+  require_section "$EVA2" "_durableReadFailed" "evaluator R9 failed-read check"
+  require_section "$EVA2" "R12" "evaluator R12 run-integrity check"
 fi
 # generator wires the new steps
 if [ -f "$GEN" ]; then
   require_section "$GEN" "checkpoint" "generator sub-phase checkpoints (resilience)"
+  require_section "$GEN" "run_ledger" "generator run settlement (R12)"
+  require_section "$GEN" "save_repository_test" "generator save test (R9)"
+  require_section "$GEN" "textDirection: Directionality" "generator RTL overlays"
   require_section "$GEN" "integration_test" "generator integration-test scaffold"
   require_section "$GEN" "disableAnimations\|Semantics" "generator accessibility baseline"
   require_section "$GEN" "already exists\|flutter create fails\|Idempotency" "generator flutter-create idempotency guard"

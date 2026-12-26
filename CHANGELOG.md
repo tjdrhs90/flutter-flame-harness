@@ -5,6 +5,35 @@ All notable changes to flutter-flame-harness are documented here. The format fol
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-26
+
+Lessons from testing shipped games by hand: quitting, updating, losing the network, crossing midnight.
+
+### Added
+- **Gate R12 Run integrity** (contract, evaluator, generator, `docs/game-gotchas.md`): a run pays out
+  exactly once however it ends, a paused run stays paused, rewards need an ad and are granted once,
+  daily content uses the calendar day fixed at run start. New `templates/run_ledger.dart.template`
+  with unit tests in `test_system.dart.template`.
+- Evaluator Step 7 "Break the flow": quit/restart from pause, background and kill, revive, double taps
+  and airplane mode, comparing the coin total each time. Regression tests must fail on the old code.
+- `templates/save_repository_test.dart.template` (gate R9).
+- Generator: `textDirection` on `GameWidget` for RTL locales, isolated signed numbers, room for long
+  languages, `nb`/`no`.
+- Screenshots: open every PNG at full size before upload and check the store's copy afterwards.
+- Submit: how to replace a build that is still `WAITING_FOR_REVIEW`.
+
+### Fixed
+- **Save template lost progress.** A durable read that failed after a reinstall, or an unreadable blob,
+  was treated as an empty save, and the next write replaced the good copy. A rejected Block Store write
+  (it returns `false`) let an older copy win on the next launch. The template now tracks both and keeps
+  an unreadable blob aside.
+- **Lifecycle guidance resumed a paused run.** "On `resumed` → resume" restarted a run behind the pause
+  menu. Checked against Flame 1.38: it resumes only what it paused itself.
+- **Rewarded helper** could stay without an ad after one failed load, and left taps during an ad and
+  load/show exceptions unhandled. It now returns one result per show, reloads itself and exposes `ready`.
+- Generator 5c.6 initialised `MobileAds` before `runApp`, contradicting the consent flow in Phase 7.
+- `ci.yml.template` pins the Flutter version instead of following `stable`.
+
 ## [0.24.4] — 2026-12-21
 
 ### Added

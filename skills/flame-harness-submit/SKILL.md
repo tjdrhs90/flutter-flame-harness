@@ -231,6 +231,12 @@ Do **not** create a new version for a rejection — `REJECTED`, `DEVELOPER_REJEC
 `METADATA_REJECTED`, `INVALID_BINARY` are editable, so attach the new build to the same version.
 A duplicate version string fails with `ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE`.
 
+**Replacing a build that is still waiting.** `WAITING_FOR_REVIEW` can be pulled back:
+`PATCH /v1/reviewSubmissions/<id> { canceled: true }`, wait for the version to become editable, attach
+the new build to the same version and submit again. Read the state right before cancelling and stop if
+it is `IN_REVIEW` or already approved. It goes back to the end of the queue, so do it only for a
+real defect.
+
 **Reviewer communication.** Resolution Center has no API — you can read that a version is
 `REJECTED` but not why, and you cannot reply. `appStoreReviewDetail.notes` is readable, writable,
 and read by reviewers; it is the only channel available. When fixing a rejection, put the

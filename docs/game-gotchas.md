@@ -44,8 +44,17 @@ gracefully (silent audio, no-op haptic, fallback rectangle) — the game stays p
 ## App lifecycle / pause-resume / cold start
 
 - **Background = pause**: the app host widget implements `WidgetsBindingObserver`; on
-  `AppLifecycleState.paused`/`inactive` call `game.pauseEngine()` + BGM pause; on `resumed` reverse.
+  `AppLifecycleState.paused`/`inactive` pause a **playing** run (overlay + engine + BGM + save).
   Prevents battery drain, background BGM, and missed pauses.
+- **Resume does not un-pause**: a host that calls `resumeEngine()` on every `resumed` restarts a run the
+  player had paused, behind the pause menu. Flame already resumes what it paused itself
+  (`pauseWhenBackgrounded`); an explicit `pauseEngine()` turns that off, so only the Resume button
+  calls `resumeEngine()` for it.
+- **`inactive` fires twice**: leaving goes `inactive → hidden → paused`, returning goes
+  `hidden → inactive → resumed`. Stamping "last seen" on every `inactive` resets it on the way back and
+  wipes offline earnings. A test that only sends `resumed` misses this.
+- **Your own fullscreen ad also triggers `inactive`/`paused`.** Skip the pause menu while an ad is
+  presenting, or it covers the reward.
 - **Teardown cleanup**: in `onDetach()`/`dispose()` stop audio, dispose pools, cancel timers/streams.
   Never re-access game/engine state during teardown.
 - **Stale input on resume**: gate input on a `_canInput` flag (false during pause) so a tap on the
@@ -54,9 +63,9 @@ gracefully (silent audio, no-op haptic, fallback rectangle) — the game stays p
   mounted. Android `MainActivity` must init the FlameGame before `super.onCreate()` to avoid a
   NullPointerException on cold start.
 - **Startup sequence in `main()`**: `WidgetsFlutterBinding.ensureInitialized()` →
-  `await SharedPreferences.getInstance()` (so sync prefs reads work) → ATT (after first frame /
-  foreground) → UMP consent → `MobileAds.initialize()` → preload audio → `runApp()`. Ads must not be
-  requested before consent completes.
+  `await SharedPreferences.getInstance()` (so sync prefs reads work) → `runApp()` → after the first
+  frame: UMP consent → ATT → `MobileAds.initialize()`. Ads must not be requested before consent
+  completes.
 - **ATT prompt must actually appear (App Store 2.1)**: the ATT dialog only presents while the app is
   active/foregrounded. Requesting in `main()` before the first frame silently no-ops on the latest
   iOS → "NSUserTrackingUsageDescription present but the alert never appears" rejection. Required
@@ -75,6 +84,21 @@ gracefully (silent audio, no-op haptic, fallback rectangle) — the game stays p
   natively prevents it.
 - **Reset all run state on a new run** — clear score/effects/spawns/timers so nothing leaks from the
   previous run into the next (a common source of "weird state on retry").
+
+## Run flow — pause, end, revive, midnight (gate R12)
+
+- **Quit and restart end the run too.** Settling only on death loses the coins and best score of anyone
+  who leaves from the pause menu. Route death, quit, restart and backgrounding through one
+  `settleRun()` that pays the difference since the last payout (`run_ledger.dart`).
+- **Pay the difference, not the total**: a revive makes one run end twice, and a 2× reward pays it again.
+- **Back during play pauses first.** Closing a settings or shop overlay with back returns to the pause
+  menu; it does not resume the run.
+- **Delayed callbacks outlive the run**: a spawn timer, combo timer or late ad callback from the old run
+  must check that its run is still the current one.
+- **Daily keys are calendar dates, fixed at run start.** Reading "today" at the end gives yesterday's
+  challenge to tomorrow. Compare streaks by local date; "24 hours ago" is wrong on daylight-saving days.
+  Refresh daily lists when the app returns to the foreground.
+- **Achievements count lifetime earnings, not the balance** — spending coins must not undo progress.
 
 ## Input & UI
 
@@ -178,6 +202,12 @@ genuinely useful, and two items are **safety/compliance**, not nicety:
   `!kIsWeb && (Platform.isIOS || Platform.isAndroid)`, or you get silent no-ops/errors.
 - **Coordinate the ad manager with `MobileAds.initialize()`** — don't request an ad before init
   completes (silent no-ops). Test IDs in debug, real IDs (from config) on release.
+- **A failed load stays failed until you ask again** — call `load()` again at run start and when a screen
+  with a rewarded button opens. Offer the button only when an ad is ready.
+- **Decide the reward when the ad closes, once.** Block taps while an ad is presenting: a second tap
+  otherwise opens a second ad, or grants the reward with none.
+- **A banner must not move the controls**: reserve its height before it loads. A banner that arrives late
+  and pushes buttons under a thumb produces accidental clicks, which AdMob treats as invalid traffic.
 
 ## Store screenshots
 
@@ -190,6 +220,11 @@ genuinely useful, and two items are **safety/compliance**, not nicety:
 
 - **Coins/score persist immediately**: on earn (or at run end, synchronously before any async save)
   write to prefs, so a crash mid-run doesn't lose progress.
+- **"Could not read" is not "nothing saved"**: treating both as empty starts a fresh profile and the next
+  save overwrites the good one. Keep an unreadable blob under a side key. Block Store reports failure as
+  `false` instead of throwing, so an unconfirmed durable copy may be older than the local cache.
+- **Test the update, not just the install**: install the previous release, play, then install the new
+  build over it. Changed keys, enum values and field types only break there.
 - **Migrate legacy keys** once (e.g. old int `high_score` → new JSON profile) then delete the old key.
 
 ## Store rejections (App Review) — real ones already hit

@@ -116,7 +116,7 @@ Missing keys in either locale are a Hard Gate failure (protocol §3 Hard Gate 6)
 
 ### Step 5a — Platform-robustness gates
 
-Verify the `## Platform-Robustness Gates` (R1–R11) from `contract.md` / `docs/game-gotchas.md`:
+Verify the `## Platform-Robustness Gates` (R1–R12) from `contract.md` / `docs/game-gotchas.md`:
 
 ```bash
 # R1 audio: frequent SFX pooled + audio calls guarded; BGM stop on teardown
@@ -175,6 +175,14 @@ UNIT=$(ls test/*_test.dart 2>/dev/null | grep -viE 'widget' | wc -l | tr -d ' ')
 grep -rlq "testWidgets" test/ 2>/dev/null || echo "FAIL: no widget test (R11 needs >=1)"
 ls integration_test/*.dart >/dev/null 2>&1 || echo "FAIL: no integration test (R11 needs >=1 core-loop test)"
 [ "${UNIT:-0}" -ge 1 ] || echo "CHECK: few unit test files — R11 wants >=3 system unit tests"
+# R9 failed read != empty save; R12 run integrity
+grep -q "_durableReadFailed" lib/data/save_repository.dart 2>/dev/null || echo "FAIL: SaveRepository treats a failed read as an empty save (use the current template)"
+ls test/save_repository_test.dart >/dev/null 2>&1 || echo "FAIL: no save_repository_test.dart"
+grep -rlqE "RunLedger|settle" test/ 2>/dev/null || echo "FAIL: no test that a run pays out exactly once (R12)"
+grep -rn "resumeEngine" lib/ | grep -v "resumeGame" && echo "CHECK: resumeEngine outside resumeGame() — must not wake a run the player paused"
+grep -rn "DateTime.now()" lib/ && echo "CHECK: daily keys use local y/m/d fixed at run start; streaks compare dates, not 24h durations"
+ls lib/l10n/app_ar.arb lib/l10n/app_he.arb lib/l10n/app_fa.arb lib/l10n/app_ur.arb 2>/dev/null | grep -q . && { grep -rq "textDirection:" lib/main.dart || echo "FAIL: RTL locale but GameWidget has no textDirection (Flame forces LTR)"; }
+grep -nE '\\\\n|TODO|\{\{' lib/l10n/*.arb && echo "CHECK: literal \\n or leftover placeholder in a translation"
 # every asset path declared in pubspec must exist on disk
 python3 - <<'PY'
 import re,glob,os,sys
@@ -214,6 +222,8 @@ menu/overlay buttons with no `Semantics` label are CHECK-level — a FAIL only i
 heavy motion with no damping. Tap targets on menu buttons should be ≥48×48 dp.
 **Test depth (R11):** a passing `flutter test` that only checks `GameConfig` constants is a FAIL —
 there must be ≥3 system unit tests + ≥1 widget test + ≥1 integration test, and all must pass.
+**Run integrity (R12):** a run that pays twice or not at all, a paused run that starts moving by
+itself, or a reward without an ad is a FAIL. Greps only point at the code; Step 7 item 7 decides.
 
 ### Step 6 — Contract criteria evidence
 
@@ -264,8 +274,21 @@ While the game is running:
 5. Study each screenshot carefully. Check for: blank/white screens, visual glitches, missing
    sprites, overlapping UI elements, wrong language, or any rendering error.
 6. Confirm the game runs without crashes and without console errors.
+7. **Break the flow (R12).** Note the coin total before each step and read it again on the menu:
+   - pause → quit, and pause → restart: this run's coins and best score are kept, once;
+   - pause → send the app to the background → return: still paused, nothing moved behind the menu;
+   - play → background → kill → relaunch: coins, settings and unlocks are still there;
+   - die → revive → die: only the coins earned after the revive are added;
+   - double-tap Play, buy, claim and the rewarded buttons: one run, one purchase, one reward;
+   - airplane mode: the rewarded button is disabled or explains itself, and the game still plays.
+   Watch the screen for a few seconds after each action; the first frame is often fine.
+   Only ever tap **test** ads. In a release build with real IDs, check that the tap target is not an ad.
 
 Any crash, blank screen, or console error is a Hard Gate failure (protocol §3 Hard Gates 7–8).
+
+**Round N > 1:** a regression test written for a fix must fail on the code before the fix (stash the
+fix, run it, restore). A test that passes either way proves nothing. Re-check the neighbours of each
+fix as well; fixes to pause, ads and saving often break each other.
 
 If `flutter run` cannot build for the simulator (Flutter 3.41.x + Xcode 27), use the `xcodebuild …
 -sdk iphonesimulator` fallback in `flame-harness-build` → Toolchain note, then `xcrun simctl install`.
@@ -316,7 +339,7 @@ overall verdict to be PASS. A single FAIL from any agent is a FAIL verdict.
 |---|---|
 | **gameplay-edge** | Find gameplay edge cases: score overflow, negative health, unreachable states, off-screen entities, simultaneous collision resolution. |
 | **balance** | Assess difficulty curve: is the game winnable? is it too easy in the first 30 s? does difficulty ramp feel fair? |
-| **lifecycle/crash** | Simulate app backgrounding (home button), screen rotation, incoming call interruption; confirm resume works and no crash. |
+| **lifecycle/crash** | Simulate app backgrounding (home button), screen rotation, incoming call interruption; confirm resume works and no crash. Repeat it while a rewarded ad is showing, on the pause menu, and across midnight (change the device clock). |
 | **performance** | Run `flutter run --profile`, check frame rendering in DevTools; flag sustained drops below 30 fps. |
 | **test-generator** | Identify the three highest-risk untested paths and write widget/unit tests for them; confirm they pass. |
 | **adversarial-reviewer** | Adversarially review the generated code looking for security issues, credential leaks, or App Store policy violations. |

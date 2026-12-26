@@ -177,6 +177,11 @@ After each run, confirm the files actually exist before moving on — an empty d
 ls -1 build/screenshots/ios/ko/*.png | wc -l   # must match the number of shot() calls
 ```
 
+**Open every PNG on its own, at full size, before uploading.** Contact sheets and file counts hide the
+real faults. Re-capture if it shows an error overlay or debug banner, an ad, a blank or half-loaded
+screen, text in another language, clipped or overlapping text, or another platform's status bar or
+device frame (no Android frames on the App Store, no iPhone frames on Play).
+
 ---
 
 ## Phase 3 — ASO Metadata
@@ -354,6 +359,11 @@ fastlane images
 The `images` lane calls `upload_to_play_store` with `skip_upload_apk: true` and
 `skip_upload_aab: true` so only metadata and images are pushed (no track needed for listing
 graphics). Ensure the generated `<game>/android/fastlane/Fastfile` contains an `images` lane.
+A `503` halfway through is a server hiccup: nothing is live until the edit is committed, so run the
+whole lane again.
+
+After either upload, look at the store's copy, not the local file. Stores re-encode images, so compare
+by eye; a checksum or a colour-profile difference (Display P3 vs sRGB) is not a fault.
 
 ### Store assets archive
 

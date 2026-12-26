@@ -246,7 +246,8 @@ handled via `TapCallbacks` on individual components (see §5a.8). It must:
 
 - Declare `GameState _state = GameState.menu;` and a getter `GameState get state`.
 - Expose `void startGame()`, `void pauseGame()`, `void resumeGame()`, `void gameOver()` methods
-  that transition `_state` and show/hide Flutter overlays by name.
+  that transition `_state` and show/hide Flutter overlays by name. `resumeGame()` is the only caller
+  of `resumeEngine()` for a run the player paused. Guard `startGame()` against a double tap.
 - Override `onLoad()` to load assets and add the background component (call `super.onLoad()` first).
 - Register all overlay names needed by screens (e.g. `'menu'`, `'hud'`, `'pause'`, `'gameOver'`).
 - **Performance (see `docs/game-gotchas.md`):** if components need to query peers each frame,
@@ -290,12 +291,18 @@ Replace `<AppSlugGame>` with the actual class name.
 **Startup order & lifecycle (required — see the Lifecycle patterns in `docs/game-gotchas.md`).**
 `main()` must run in this order: `WidgetsFlutterBinding.ensureInitialized()` →
 `await SharedPreferences.getInstance()` (so synchronous prefs reads later work) → orientation →
-(if ads) ATT-after-first-frame → UMP consent → `MobileAds.initialize()` → `runApp(...)`.
+`runApp(...)`. Consent and ads start **after the first frame** (`startAds()` in the admob skill), never
+before `runApp`.
 
 Host the `GameWidget` in a `StatefulWidget` that implements `WidgetsBindingObserver`:
-`didChangeAppLifecycleState` on `paused`/`inactive` → `game.pauseEngine()` + BGM pause; on
-`resumed` → resume. Clean up (stop audio, dispose pools, cancel timers) on the game's
-`onDetach()`/`onRemove()`. Gate stale input on resume with a `_canInput` flag.
+`didChangeAppLifecycleState` on `paused`/`inactive` → if `playing`, call `game.pauseGame()` (pause
+overlay + `pauseEngine()` + BGM pause + save); in any other state only silence BGM and save. On
+`resumed`, bring BGM back only if the state still allows it and refresh day-based content. Do **not**
+call `resumeEngine()` there: `FlameGame.pauseWhenBackgrounded` (on by default) already resumes what it
+paused itself, and an unconditional call restarts a run behind the pause menu. `inactive` also fires on
+the way **back**, so stamp a "left at" time only once per absence.
+
+Clean up (stop audio, dispose pools, cancel timers) on the game's `onDetach()`/`onRemove()`. Gate stale input on resume with a `_canInput` flag.
 
 ### 5a.10 Minimal passing test
 
@@ -319,6 +326,8 @@ void main() {
 
 Copy `templates/ci.yml.template` → `.github/workflows/ci.yml` (GitHub Actions running
 `flutter analyze --no-fatal-infos` + `flutter test` on push/PR), mirroring the shipped games' CI.
+Replace `__FLUTTER_VERSION__` with `frameworkVersion` from `flutter --version --machine`; an unpinned
+`stable` starts failing on its own when a new release lands.
 
 ### 5a.12 Initialize version control
 
@@ -414,6 +423,11 @@ Create `lib/game/systems/score_system.dart`. This system:
 - Exposes `void addScore(int points)` and `int get score`.
 - Fires a callback or `ValueNotifier` update when score changes so the HUD can update.
 - Persists the high score via `shared_preferences` (key: `highScore`).
+
+Copy `templates/run_ledger.dart.template` → `lib/game/systems/run_ledger.dart`. `gameOver()`, quit,
+restart and backgrounding all call one `settleRun()` that adds `ledger.settle()` to the wallet, updates
+the best score and saves. No screen pays coins on its own (gate R12). Fix the run's day key
+(local `y-m-d`) in `startGame()` too, so a run that crosses midnight counts for the day it began.
 
 ### 5b.6 Audio system
 
@@ -524,7 +538,10 @@ transition methods. Required screens (add or remove based on PRD):
 
 If the PRD defines a shop, add `lib/screens/shop_screen.dart` with overlay name `'shop'`.
 
-Register all overlay builder functions in `main.dart`'s `GameWidget.overlayBuilderMap`.
+Register all overlay builder functions in `main.dart`'s `GameWidget.overlayBuilderMap`, and pass
+`textDirection: Directionality.of(context)` to `GameWidget`: Flame forces LTR on every overlay
+otherwise, which breaks Arabic and Hebrew. Menu and shop screens re-read coins and records when they
+open; values cached before the run look like lost progress.
 
 **Accessibility baseline (gate R10 — see `docs/game-gotchas.md` → Accessibility & safety):** every
 tappable control on these menu/overlay screens must (1) be at least **48×48 dp**, and (2) carry a
@@ -561,6 +578,11 @@ dependencies:
   intl: ^0.19.0
 ```
 
+Longer languages (German, Russian) and narrow phones overflow first: let button and title text wrap or
+scale down (`FittedBox`). For RTL locales wrap signed or paired numbers (`+50`, `×2`, `3 / 20`) in
+`\u2066…\u2069` or they render reversed. A game with Norwegian must match both `nb` and `no`. Translate
+"Resume" as "continue playing"; machine translation often yields the CV document.
+
 Verify l10n is complete:
 
 ```bash
@@ -580,7 +602,8 @@ not just `shared_preferences` (which iOS drops on delete). Mirror the shipped ga
    `__SAVE_KEY__` with `<app_slug>_save_v1`. It stores one JSON blob across three tiers —
    **iOS Keychain** (`flutter_secure_storage`, `first_unlock`), **Android Block Store**
    (`play_services_block_store`), and a `shared_preferences` mirror — reading durable-first, writing
-   all tiers, every call in try/catch so a backend failure degrades instead of crashing.
+   all tiers, every call in try/catch so a backend failure degrades instead of crashing. Keep its
+   failed-read and stale-copy handling: a read error must not end in a fresh save over a good one.
 2. `PreferencesService` is backed by `SaveRepository`: load `readMap()` once at startup into an
    in-memory map; each setter mutates the map and writes `SaveRepository.write(jsonEncode(map))`.
    All getters/setters go through it — no raw `SharedPreferences` and no direct `SaveRepository`
@@ -593,7 +616,8 @@ See `docs/game-gotchas.md` (Persistence). Gated **R9**.
 
 If `skip_admob` is `false`:
 
-- Initialise `MobileAds.instance.initialize()` in `main.dart` before `runApp`.
+- Do not initialise ads here. Phase 7 adds `startAds()`, which runs after the first frame and
+  initialises `MobileAds` only once consent is settled.
 - Read AdMob app ID and ad unit IDs from `config.md` — never hardcode in Dart source.
 - Implement a banner ad widget in `lib/ui/banner_ad_widget.dart`.
 - Show the banner in the HUD overlay at the bottom.
@@ -623,7 +647,8 @@ test**), then expand coverage:
   no exception. (Requires the `integration_test` dev dep added in 5a.3.)
 - Game-over screen shows the correct score.
 - Localisation: all required ARB keys are present in every configured `app_<locale>.arb` (`default_language`, plus `app_en.arb` when `default_language` ≠ `en`).
-- `PreferencesService` read/write round-trip (use a mock `SharedPreferences`).
+- **Save test** — copy `templates/save_repository_test.dart.template` → `test/save_repository_test.dart`
+  (gate R9), plus a `PreferencesService` round-trip with a mock `SharedPreferences`.
 
 ### 5c.9 App branding — icon · splash · display name
 

@@ -296,7 +296,7 @@ Create `lib/admob/consent_helper.dart`:
 
 ```dart
 import 'dart:async';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
 /// 모든 광고 요청은 이 값을 쓴다: AdRequest(nonPersonalizedAds: adsNonPersonalized)
@@ -344,8 +344,6 @@ Future<void> settleAfterConsentForm() async {
   await Future<void>.delayed(const Duration(milliseconds: 300));
 }
 ```
-
-`consent_helper.dart` 에는 `import 'package:flutter/widgets.dart';` 도 필요하다.
 
 > **Important:** ads must NOT be requested before `loadConsentForm()` completes.
 
@@ -474,101 +472,165 @@ Replace the placeholder strings with the IDs collected from the user.
 Create `lib/admob/rewarded_ad_helper.dart`:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
-/// Loads and shows a rewarded ad for a single placement.
-/// Pass the ad unit ID from [AdIds] at construction time so the same
-/// class can be reused for every placement (revive, bonus coins, etc.)
-/// without subclassing.
+import 'consent_helper.dart';
+
+enum RewardedResult { earned, skipped, unavailable }
+
+/// Loads and shows a rewarded ad for a single placement. Create one per
+/// placement with its [AdIds] getter.
 ///
-/// Example:
-///   final _reviveAd = RewardedAdHelper(AdIds.rewardedRevive);
-///   final _bonusAd  = RewardedAdHelper(AdIds.rewardedBonus);
-///
-/// [onRewarded] is called when the user earns the reward.
-/// [onDismissed] is called when the ad is dismissed (with or without reward).
+/// [show] answers exactly once, after the ad has closed. A second call while
+/// an ad is up returns [RewardedResult.skipped], so a double tap can neither
+/// open two ads nor grant two rewards.
 class RewardedAdHelper {
   RewardedAdHelper(this.adUnitId);
 
   final String adUnitId;
-  RewardedAd? _ad;
 
-  Future<void> load() async {
-    if (!await adsReady.future) return; // 동의 전·광고 불가면 로드하지 않는다
-    await RewardedAd.load(
-      adUnitId: adUnitId,
-      request: AdRequest(nonPersonalizedAds: adsNonPersonalized),
-      rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (ad) => _ad = ad,
-        onAdFailedToLoad: (error) {
-          debugPrint('RewardedAd failed to load: $error');
-          _ad = null;
-        },
-      ),
-    );
+  /// True while any rewarded ad covers the app. The lifecycle observer reads it:
+  /// our own ad is not the player leaving.
+  static bool get isPresenting => _presenting;
+  static bool _presenting = false;
+
+  /// Drives the button: enabled only while an ad is ready.
+  ValueListenable<bool> get ready => _ready;
+  final _ready = ValueNotifier<bool>(false);
+
+  RewardedAd? _ad;
+  bool _loading = false;
+  bool _disposed = false;
+
+  void _setAd(RewardedAd? ad) {
+    _ad = ad;
+    if (!_disposed) _ready.value = ad != null;
   }
 
-  /// Returns true if an ad is ready.
-  bool get isLoaded => _ad != null;
+  /// Safe to call often. Call it at run start and whenever a screen with a
+  /// rewarded button opens: a failed load is only retried by the next call.
+  Future<void> load() async {
+    if (_loading || _ad != null || _disposed) return;
+    _loading = true;
+    try {
+      // 동의 전·광고 불가면 로드하지 않는다
+      if (!await adsReady.future || _disposed) {
+        _loading = false;
+        return;
+      }
+      await RewardedAd.load(
+        adUnitId: adUnitId,
+        request: AdRequest(nonPersonalizedAds: adsNonPersonalized),
+        rewardedAdLoadCallback: RewardedAdLoadCallback(
+          onAdLoaded: (ad) {
+            _loading = false;
+            if (_disposed) {
+              ad.dispose();
+            } else {
+              _setAd(ad);
+            }
+          },
+          onAdFailedToLoad: (error) {
+            _loading = false;
+            debugPrint('RewardedAd failed to load: $error');
+          },
+        ),
+      );
+    } catch (e) {
+      _loading = false;
+      debugPrint('RewardedAd load threw: $e');
+    }
+  }
 
-  /// Shows the ad. [onRewarded] fires when the user earns the reward.
-  void show({
-    required VoidCallback onRewarded,
-    VoidCallback? onDismissed,
-  }) {
+  Future<RewardedResult> show() async {
+    if (_presenting) return RewardedResult.skipped;
     final ad = _ad;
     if (ad == null) {
-      onDismissed?.call();
-      return;
+      unawaited(load());
+      return RewardedResult.unavailable;
     }
+    _setAd(null); // an ad object can be shown once
+    _presenting = true;
+    var earned = false;
+    final done = Completer<RewardedResult>();
+    void finish(RewardedResult result) {
+      if (done.isCompleted) return;
+      _presenting = false;
+      ad.dispose();
+      done.complete(result);
+      unawaited(load());
+    }
+
     ad.fullScreenContentCallback = FullScreenContentCallback(
-      onAdDismissedFullScreenContent: (ad) {
-        ad.dispose();
-        _ad = null;
-        onDismissed?.call();
-      },
-      onAdFailedToShowFullScreenContent: (ad, error) {
-        ad.dispose();
-        _ad = null;
-        onDismissed?.call();
+      onAdDismissedFullScreenContent: (_) =>
+          finish(earned ? RewardedResult.earned : RewardedResult.skipped),
+      onAdFailedToShowFullScreenContent: (_, error) {
+        debugPrint('RewardedAd failed to show: $error');
+        finish(RewardedResult.unavailable);
       },
     );
-    ad.show(onUserEarnedReward: (_, __) => onRewarded());
+    try {
+      await ad.show(onUserEarnedReward: (_, _) => earned = true);
+    } catch (e) {
+      debugPrint('RewardedAd show threw: $e');
+      finish(RewardedResult.unavailable);
+    }
+    return done.future;
   }
 
   void dispose() {
+    _disposed = true;
     _ad?.dispose();
     _ad = null;
+    _ready.dispose();
   }
 }
 ```
 
 ### 8. Game Integration
 
-In the game-over or revive overlay (identified in the Strategy section), call:
+One helper per placement, loaded at run start and again when the game-over/shop screen opens:
 
 ```dart
-if (_rewardedAdHelper.isLoaded) {
-  _rewardedAdHelper.show(
-    onRewarded: () {
-      // Grant the reward: restore health, give extra life, double coins, etc.
-    },
-    onDismissed: () {
-      // User skipped ad — proceed to normal game-over flow.
-    },
-  );
+final _reviveAd = RewardedAdHelper(AdIds.rewardedRevive);
+// startGame(), and the overlay's initState():
+_reviveAd.load();
+```
+
+The button follows `ready`; the reward is granted from the single result:
+
+```dart
+ValueListenableBuilder<bool>(
+  valueListenable: _reviveAd.ready,
+  builder: (context, ready, _) => ElevatedButton(
+    onPressed: ready ? _watchToRevive : null, // disabled, not silently dead
+    child: Text(l10n.watchAdToRevive),
+  ),
+);
+
+Future<void> _watchToRevive() async {
+  final run = game.runId; // increases in startGame()
+  final result = await _reviveAd.show();
+  if (!mounted || game.runId != run) return; // the player has moved on
+  switch (result) {
+    case RewardedResult.earned:
+      game.revive();
+    case RewardedResult.skipped:
+      break; // stay on this screen
+    case RewardedResult.unavailable:
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(l10n.adUnavailable)));
+  }
 }
 ```
 
-Pre-load the ad when the game session starts so it is ready when needed.
-Instantiate one `RewardedAdHelper` per placement, passing the matching `AdIds` getter:
-
-```dart
-_reviveAdHelper = RewardedAdHelper(AdIds.rewardedRevive);
-await _reviveAdHelper.load();
-// Add one line per placement (e.g. RewardedAdHelper(AdIds.rewardedBonus))
-```
+- 2× reward: add `ledger.settleDoubled()` on `earned`, then remove the button.
+- In `didChangeAppLifecycleState`, do not open the pause overlay while `RewardedAdHelper.isPresenting`.
+- If a **banner** is used, wrap it in a box with the banner's height from the first frame, loaded or
+  not, and keep it away from controls. A late banner that shifts buttons causes accidental ad taps.
 
 ---
 

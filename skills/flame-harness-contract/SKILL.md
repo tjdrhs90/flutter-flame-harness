@@ -71,7 +71,7 @@ section requiring the patterns in `docs/game-gotchas.md` (cite it). These are ma
 - **R2 Haptics safe** (if the game uses haptics): a `Haptics` helper with platform guard + throttle +
   `enabled` toggle + try/catch; gameplay never calls `HapticFeedback.*` raw.
 - **R3 Lifecycle**: app host implements `WidgetsBindingObserver`; on background → `pauseEngine()` +
-  BGM pause; resume reverses; teardown cleans up audio/timers.
+  BGM pause; on return only what the system paused resumes (R12); teardown cleans up audio/timers.
 - **R4 Performance**: no per-frame `world.children.whereType<...>()` in a hot path (cache once per
   frame); `Paint`/shaders not recreated per frame.
 - **R5 App branding**: a custom icon + splash are generated (not the default Flutter art), the icon
@@ -92,6 +92,8 @@ section requiring the patterns in `docs/game-gotchas.md` (cite it). These are ma
   alone) — a `SaveRepository` mirrors the save blob to iOS Keychain (`flutter_secure_storage`,
   `first_unlock`) + Android Block Store (`play_services_block_store`) + a `shared_preferences` cache,
   reading durable-first and writing all tiers in try/catch; `PreferencesService` routes through it.
+  A **failed** read is not an empty save: it must never lead to a fresh save overwriting the stored
+  one (`test/save_repository_test.dart` proves it).
 - **R10 Accessibility & safety baseline**: no effect flashes faster than 3×/second (photosensitive
   safety); OS Reduce Motion (`MediaQuery.disableAnimations`) is read and damps screen-shake/particles/
   flashing; menu/overlay buttons are ≥48×48 dp with `Semantics` labels (icon-only buttons especially);
@@ -100,6 +102,15 @@ section requiring the patterns in `docs/game-gotchas.md` (cite it). These are ma
   (score/spawn/difficulty/economy — real logic), **≥1 widget test** (a menu/overlay renders + a button
   taps), and **≥1 integration test** (core loop: boot → play → game-over). Mirrors the shipped games;
   prevents a green `flutter test` that actually covers nothing.
+- **R12 Run integrity** (see *Run flow* in `docs/game-gotchas.md`):
+  - every way a run ends — death, quit or restart from pause, app killed in the background, death
+    after a revive, 2× reward — pays score/coins **exactly once**, proven by a unit test;
+  - a paused run stays paused until the player resumes it: not on app resume, not by closing an
+    overlay with back;
+  - a rewarded button is tappable only when an ad is ready, a double tap shows one ad and grants one
+    reward, and "no ad available" is told to the player, never silent;
+  - daily content (missions, streak, daily challenge) uses the calendar day fixed at run start and
+    refreshes when the app comes back after midnight.
 
 ---
 

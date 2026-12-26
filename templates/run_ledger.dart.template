@@ -1,0 +1,31 @@
+/// Pays a run's coins (or score, kills, …) into the profile exactly once, however
+/// the run ends: death, quit or restart from the pause menu, app killed in the
+/// background, death again after a revive.
+///
+/// Create a new ledger in `startGame()`. A revive keeps the same ledger.
+class RunLedger {
+  int _earned = 0;
+  int _banked = 0;
+  bool _doubled = false;
+
+  int get earned => _earned;
+
+  void earn(int amount) => _earned += amount;
+
+  /// Amount to add to the profile now. Safe to call any number of times; each
+  /// call returns only what has not been paid yet.
+  int settle() {
+    final due = _earned - _banked;
+    _banked = _earned;
+    return due;
+  }
+
+  /// Amount to add for a "2x reward" ad: whatever is unpaid plus the run total
+  /// once more. A second call pays no bonus.
+  int settleDoubled() {
+    final due = settle();
+    if (_doubled) return due;
+    _doubled = true;
+    return due + _earned;
+  }
+}

@@ -1,0 +1,75 @@
+// Copy to test/save_repository_test.dart (contract gate R9).
+// The durable store (Block Store / Keychain) can fail without throwing, or be
+// left half-written. The next launch must then read the local cache.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:<app_slug>/data/save_repository.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  String? durable;
+  var accept = true;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    durable = null;
+    accept = true;
+    SaveRepository.durableReadOverride = () async => durable;
+    SaveRepository.durableWriteOverride = (json) async {
+      if (accept) durable = json;
+      return accept;
+    };
+  });
+  tearDown(() {
+    SaveRepository.durableReadOverride = null;
+    SaveRepository.durableWriteOverride = null;
+  });
+
+  test('a rejected durable write does not bring the old save back', () async {
+    await SaveRepository.write('{"v":1}');
+    accept = false;
+    await SaveRepository.write('{"v":2}');
+    expect(durable, '{"v":1}');
+    expect(await SaveRepository.readMap(), {'v': 2});
+    accept = true;
+    await SaveRepository.write('{"v":3}');
+    expect(durable, '{"v":3}');
+    expect(await SaveRepository.readMap(), {'v': 3});
+  });
+
+  test('a half-written durable copy falls back to the cache', () async {
+    await SaveRepository.write('{"v":1}');
+    durable = '{"v":';
+    expect(await SaveRepository.readMap(), {'v': 1});
+  });
+
+  test('a confirmed durable copy still wins (reinstall, new device)',
+      () async {
+    await SaveRepository.write('{"v":1}');
+    durable = '{"v":9}';
+    expect(await SaveRepository.readMap(), {'v': 9});
+    SharedPreferences.setMockInitialValues({});
+    expect(await SaveRepository.readMap(), {'v': 9});
+  });
+
+  test('an unreadable blob is kept aside, not overwritten', () async {
+    durable = 'not json';
+    expect(await SaveRepository.readMap(), isEmpty);
+    await SaveRepository.write('{"v":1}');
+    final prefs = await SharedPreferences.getInstance();
+    final kept = prefs.getKeys().where((k) => k.endsWith('_corrupt_backup'));
+    expect(kept, hasLength(1));
+    expect(prefs.getString(kept.single), 'not json');
+  });
+
+  test('a reinstall whose durable read failed does not hide that progress',
+      () async {
+    durable = '{"v":9}';
+    SaveRepository.durableReadOverride = () async => throw StateError('locked');
+    expect(await SaveRepository.readMap(), isEmpty);
+    await SaveRepository.write('{"v":0}');
+    SaveRepository.durableReadOverride = () async => durable;
+    expect(await SaveRepository.readMap(), {'v': 9});
+  });
+}

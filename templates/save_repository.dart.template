@@ -16,7 +16,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///  - Both: a shared_preferences mirror as a fast local cache and as the
 ///    Android Auto Backup payload (belt-and-suspenders).
 ///
-/// The blob is a single JSON string (well under Block Store's ~4KB/entry limit).
+/// The blob is a single JSON string; keep it small (Block Store stores about 4 KB per
+/// entry).
 /// Every store call is wrapped in try/catch so a backend failure degrades to the
 /// next tier instead of crashing.
 class SaveRepository {
@@ -29,45 +30,107 @@ class SaveRepository {
     iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
   );
 
+  /// Set when the durable store threw on the last [read] (Keychain locked
+  /// before first unlock, Play Services unavailable) and the local cache was
+  /// empty too. An empty store is not an error. While set, [write] leaves the
+  /// durable copy alone: after a reinstall the local cache is empty, so the
+  /// session starts from a fresh save and would otherwise overwrite the
+  /// progress the durable store keeps.
+  static bool _durableReadFailed = false;
+
+  /// Present in the local cache while its newest blob has not been confirmed in
+  /// the durable store. Block Store reports failure as `false`, may never answer
+  /// and writes blobs over 4 KB in several steps, so the durable copy can be old
+  /// or half-written while the cache is right; preferring it anyway rolled the
+  /// player's progress back.
+  static const _staleKey = '${_key}_durable_stale';
+  static int _writeSeq = 0;
+
+  /// Test stand-ins for the platform durable store.
+  @visibleForTesting
+  static Future<String?> Function()? durableReadOverride;
+  @visibleForTesting
+  static Future<bool> Function(String json)? durableWriteOverride;
+
+  static Future<String?> _durableRead() async {
+    final o = durableReadOverride;
+    if (o != null) return o();
+    if (Platform.isIOS) return _secure.read(key: _key);
+    if (Platform.isAndroid) return PlayServicesBlockStore.retrieveString(_key);
+    return null;
+  }
+
+  static Future<bool> _durableWrite(String json) async {
+    final o = durableWriteOverride;
+    if (o != null) return o(json);
+    if (Platform.isIOS) {
+      await _secure.write(key: _key, value: json);
+    } else if (Platform.isAndroid) {
+      return PlayServicesBlockStore.saveString(_key, json);
+    }
+    return true;
+  }
+
+  static bool _isJsonMap(String s) {
+    try {
+      return jsonDecode(s) is Map;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Read the raw JSON blob, preferring the durable store and falling back to
   /// the shared_preferences cache. Returns null when nothing is stored yet.
   static Future<String?> read() async {
     String? durable;
+    _durableReadFailed = false;
     try {
-      if (Platform.isIOS) {
-        durable = await _secure.read(key: _key);
-      } else if (Platform.isAndroid) {
-        durable = await PlayServicesBlockStore.retrieveString(_key);
-      }
+      durable = await _durableRead();
     } catch (e) {
       debugPrint('SaveRepository durable read failed: $e');
+      _durableReadFailed = true;
     }
-    if (durable != null && durable.isNotEmpty) return durable;
 
-    // Fallback to the local cache (also the Android Auto Backup payload).
+    // The local cache (also the Android Auto Backup payload) wins only when the
+    // durable copy is missing, unreadable, or known to be behind it.
+    String? cached;
+    var stale = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(_key);
+      cached = prefs.getString(_key);
+      stale = prefs.getBool(_staleKey) ?? false;
     } catch (e) {
       debugPrint('SaveRepository cache read failed: $e');
-      return null;
     }
+    if (durable != null && durable.isNotEmpty) {
+      final useCache = cached != null &&
+          _isJsonMap(cached) &&
+          (stale || !_isJsonMap(durable));
+      return useCache ? cached : durable;
+    }
+    // Only a failed durable read with an empty cache looks like a reinstall.
+    // With a cache present the session continues real progress, and skipping
+    // the durable write would let the next launch read the stale durable copy.
+    if (cached != null && cached.isNotEmpty) _durableReadFailed = false;
+    return cached;
   }
 
   /// Persist the JSON blob to both the durable store and the local cache.
   static Future<void> write(String json) async {
+    final seq = ++_writeSeq;
+    SharedPreferences? prefs;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      prefs = await SharedPreferences.getInstance();
+      if (!_durableReadFailed) await prefs.setBool(_staleKey, true);
       await prefs.setString(_key, json);
     } catch (e) {
       debugPrint('SaveRepository cache write failed: $e');
     }
+    if (_durableReadFailed) return;
     try {
-      if (Platform.isIOS) {
-        await _secure.write(key: _key, value: json);
-      } else if (Platform.isAndroid) {
-        await PlayServicesBlockStore.saveString(_key, json);
-      }
+      final ok = await _durableWrite(json);
+      // Only the newest write may declare the durable copy up to date.
+      if (ok && seq == _writeSeq) await prefs?.remove(_staleKey);
     } catch (e) {
       debugPrint('SaveRepository durable write failed: $e');
     }
@@ -79,9 +142,26 @@ class SaveRepository {
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
-      return decoded is Map<String, dynamic> ? decoded : {};
-    } catch (_) {
-      return {};
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    await backupCorrupt(raw);
+    return {};
+  }
+
+  /// Unreadable blob: the session starts fresh and the next save overwrites
+  /// [_key], so keep the original once under a side key instead of losing it.
+  /// Pass [raw] when already read; otherwise the current blob is read again.
+  static Future<void> backupCorrupt([String? raw]) async {
+    try {
+      raw ??= await read();
+      if (raw == null || raw.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      const backupKey = '${_key}_corrupt_backup';
+      if (prefs.getString(backupKey) == null) {
+        await prefs.setString(backupKey, raw);
+      }
+    } catch (e) {
+      debugPrint('SaveRepository corrupt backup failed: $e');
     }
   }
 }

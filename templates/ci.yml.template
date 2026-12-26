@@ -13,6 +13,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '__FLUTTER_VERSION__' # same as the local machine
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos

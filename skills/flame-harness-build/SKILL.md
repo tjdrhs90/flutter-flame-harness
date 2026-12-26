@@ -225,7 +225,8 @@ Optional. The fastlane lanes above remain the default. If local builds are a bot
   Cloud → Settings → Next Build Number** above the highest build already uploaded. Raise it again
   after any local upload. The first connection is made once in Xcode; the API cannot create it.
   Flutter needs an `ios/ci_scripts/ci_post_clone.sh` that installs the pinned Flutter and runs
-  `flutter pub get` + `pod install`.
+  `flutter pub get` + `pod install`. Download tools at a fixed version and checksum; a Homebrew
+  formula can break overnight and take the build with it.
 - **Android — GitHub Actions**: a `workflow_dispatch`-only workflow that decodes the upload keystore
   from repository secrets, sets `versionCode` = Play max + 1 at run time, and builds the AAB.
   Give it a `track` input whose default builds only and keeps the AAB as an artifact.

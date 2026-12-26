@@ -5,6 +5,7 @@ import 'package:<app_slug>/game/game_config.dart';
 // import the systems under test, e.g.:
 // import 'package:<app_slug>/game/systems/score_system.dart';
 // import 'package:<app_slug>/game/systems/difficulty_system.dart';
+// import 'package:<app_slug>/game/systems/run_ledger.dart';
 
 void main() {
   group('ScoreSystem', () {
@@ -18,6 +19,29 @@ void main() {
       final score = ScoreSystem()..addScore(50);
       score.reset();
       expect(score.value, 0);
+    });
+  });
+
+  // Gate R12: every way a run can end pays out exactly once.
+  group('RunLedger', () {
+    test('ending the run twice pays once', () {
+      final run = RunLedger()..earn(50);
+      expect(run.settle(), 50);
+      expect(run.settle(), 0);
+    });
+
+    test('after a revive only the new coins are paid', () {
+      final run = RunLedger()..earn(50);
+      expect(run.settle(), 50);
+      run.earn(20);
+      expect(run.settle(), 20);
+    });
+
+    test('the 2x reward adds the run total once', () {
+      final run = RunLedger()..earn(50);
+      expect(run.settle(), 50);
+      expect(run.settleDoubled(), 50);
+      expect(run.settleDoubled(), 0);
     });
   });
 
